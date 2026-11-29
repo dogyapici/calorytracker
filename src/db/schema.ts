@@ -25,6 +25,7 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({
 export const sexEnum = pgEnum("sex", ["male", "female"]);
 export const goalEnum = pgEnum("goal", ["lose", "maintain", "gain"]);
 export const mealEnum = pgEnum("meal", ["breakfast", "lunch", "dinner", "snack"]);
+export const targetModeEnum = pgEnum("target_mode", ["cut", "recomp", "maintain", "lean_bulk", "endurance", "low_carb", "custom"]);
 export const macroModeEnum = pgEnum("macro_mode", ["percent", "grams"]);
 export const foodSourceEnum = pgEnum("food_source", ["off", "custom", "recipe"]);
 
@@ -59,6 +60,8 @@ export const profiles = pgTable("profiles", {
   // Multiplier on BMR, e.g. 1.2 (sedentary) to 1.9 (very active).
   activityFactor: real("activity_factor").notNull().default(1.375),
   goal: goalEnum("goal").notNull().default("maintain"),
+  // Preset the daily targets came from (see TARGET_MODES); "custom" = set by hand.
+  targetMode: targetModeEnum("target_mode").notNull().default("custom"),
   kcalTarget: integer("kcal_target").notNull().default(2000),
   proteinTarget: integer("protein_target").notNull().default(100),
   carbsTarget: integer("carbs_target").notNull().default(250),

@@ -1,0 +1,2 @@
+CREATE TYPE "public"."target_mode" AS ENUM('cut', 'recomp', 'maintain', 'lean_bulk', 'endurance', 'low_carb', 'custom');--> statement-breakpoint
+ALTER TABLE "profiles" ADD COLUMN "target_mode" "target_mode" DEFAULT 'custom' NOT NULL;

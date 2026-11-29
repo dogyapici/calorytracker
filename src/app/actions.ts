@@ -8,7 +8,7 @@ import { db } from "@/db";
 import { entries, favorites, foods, profiles, users, weightPhotos, weights } from "@/db/schema";
 import { createSession, destroySession, requireUser } from "@/lib/auth";
 import { dayOrToday, isIsoDay, today } from "@/lib/dates";
-import { checkMacros, scaleFood } from "@/lib/nutrition";
+import { checkMacros, scaleFood, TARGET_MODES } from "@/lib/nutrition";
 import { scaleMicros } from "@/lib/micros";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { decodePhoto } from "@/lib/photo";
@@ -279,7 +279,7 @@ const profileSchema = z.object({
   birthYear: z.coerce.number().int().min(1900).max(2030).optional(),
   heightCm: optionalDecimal,
   activityFactor: decimal.pipe(z.number().min(1).max(2.5)),
-  goal: z.enum(["lose", "maintain", "gain"]),
+  targetMode: z.enum(["cut", "recomp", "maintain", "lean_bulk", "endurance", "low_carb", "custom"]),
   kcalTarget: z.coerce.number().int().min(800, "Das Kalorienziel muss mindestens 800 kcal sein.").max(8000, "Das Kalorienziel darf höchstens 8.000 kcal sein."),
   macroMode: z.enum(["percent", "grams"]),
   protein: decimal,
@@ -299,8 +299,11 @@ export async function saveProfile(_: FormState, formData: FormData): Promise<For
   // Macro targets must always add up to the calorie target, whichever way they were entered.
   const macros = checkMacros(rest.kcalTarget, macroMode, { protein, carbs, fat });
   if (!macros.ok) return { error: macros.error };
+  const preset = TARGET_MODES.find((m) => m.key === rest.targetMode);
   const profile = {
     ...rest,
+    // The goal follows the mode; a hand-set target keeps the goal it had.
+    ...(preset ? { goal: preset.goal } : {}),
     macroMode,
     proteinTarget: macros.grams.protein,
     carbsTarget: macros.grams.carbs,
