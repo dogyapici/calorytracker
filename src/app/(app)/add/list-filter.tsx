@@ -5,7 +5,7 @@ import { Icon } from "@/components/icons";
 import { LISTS, type ListKey } from "./lists";
 
 /** Dropdown above the food list on the add page; the choice lives in the URL (?list=). */
-export function ListFilter({ value }: { value: ListKey }) {
+export function ListFilter({ value, labels = {} }: { value: ListKey; labels?: Partial<Record<ListKey, string>> }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -27,7 +27,7 @@ export function ListFilter({ value }: { value: ListKey }) {
       >
         {LISTS.map((l) => (
           <option key={l.key} value={l.key}>
-            {l.label}
+            {labels[l.key] ?? l.label}
           </option>
         ))}
       </select>

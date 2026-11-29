@@ -120,6 +120,33 @@ export async function addEntry(_: FormState, formData: FormData): Promise<FormSt
   redirect(`/?day=${day}`);
 }
 
+/** One-tap add from the quick picks on /add: stays on the page and returns the entry for undo. */
+export async function quickAddEntry(input: { foodId: number; day: string; meal: string; grams: number }) {
+  const user = await requireUser();
+  const parsed = addEntrySchema.safeParse(input);
+  if (!parsed.success) return { error: "Das hat nicht geklappt." };
+  const { foodId, day, meal: m, grams } = parsed.data;
+
+  const food = await getVisibleFood(user.id, foodId);
+  if (!food) return { error: "Lebensmittel nicht gefunden." };
+
+  const [row] = await db
+    .insert(entries)
+    .values({
+      userId: user.id,
+      day,
+      meal: m,
+      foodId: food.id,
+      name: food.brand ? `${food.name} (${food.brand})` : food.name,
+      grams,
+      ...scaleFood(food, grams),
+    })
+    .returning({ id: entries.id });
+  revalidatePath("/");
+  revalidatePath("/diary/[meal]", "page");
+  return { id: row.id };
+}
+
 const updateEntrySchema = z.object({
   id: z.coerce.number().int().positive(),
   meal,

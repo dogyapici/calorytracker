@@ -6,3 +6,11 @@ export const LISTS = [
 ] as const;
 
 export type ListKey = (typeof LISTS)[number]["key"];
+
+/** „Zuletzt zum Frühstück“ etc.: the recent list is filtered by the meal being added to. */
+export const RECENT_FOR_MEAL: Record<string, string> = {
+  breakfast: "Zuletzt zum Frühstück",
+  lunch: "Zuletzt zum Mittagessen",
+  dinner: "Zuletzt zum Abendessen",
+  snack: "Zuletzt als Snack",
+};
