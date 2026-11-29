@@ -13,13 +13,17 @@ import {
   checkMacros,
   fmt,
   gramsFromPercent,
-  GOALS,
   KCAL_PER_GRAM,
   kcalFromMacros,
   percentFromGrams,
   setMacro,
-  suggestTargets,
-  type Goal,
+  matchesMode,
+  modeInfo,
+  modeTargets,
+  tdee,
+  TARGET_MODES,
+  CUSTOM_MODE,
+  type TargetMode,
   type MacroMode,
   type Macros,
   type Sex,
@@ -46,7 +50,7 @@ export function ProfileForm({ name, profile, weightKg, open }: { name: string; p
   const [height, setHeight] = useState(profile.heightCm ? String(profile.heightCm) : "");
   const [weight, setWeight] = useState(weightKg ? String(weightKg) : "");
   const [activity, setActivity] = useState(String(profile.activityFactor));
-  const [goal, setGoal] = useState<Goal>(profile.goal);
+  const [targetMode, setTargetMode] = useState<TargetMode>(profile.targetMode);
   const [kcal, setKcal] = useState(String(profile.kcalTarget));
   const [mode, setMode] = useState<MacroMode>(profile.macroMode);
   const savedGrams = { protein: profile.proteinTarget, carbs: profile.carbsTarget, fat: profile.fatTarget };
@@ -71,7 +75,7 @@ export function ProfileForm({ name, profile, weightKg, open }: { name: string; p
     setMode(next);
   };
 
-  const applySuggestion = (s: { kcal: number; protein: number; carbs: number; fat: number }) => {
+  const applyTargets = (s: Macros & { kcal: number }) => {
     setKcal(String(s.kcal));
     setMacros(toInputs(mode === "grams" ? s : percentFromGrams(s)));
   };
@@ -102,19 +106,21 @@ export function ProfileForm({ name, profile, weightKg, open }: { name: string; p
     if (b) setMacros(toInputs(b));
   };
   const canSuggest = sex && num(birthYear) > 1900 && num(height) > 50 && num(weight) > 20;
-  const suggestion = canSuggest
-    ? suggestTargets({
-        sex: sex as Sex,
-        age: new Date().getFullYear() - num(birthYear),
-        heightCm: num(height),
-        weightKg: num(weight),
-        activityFactor: num(activity),
-        goal,
-      })
+  const input = canSuggest
+    ? { sex: sex as Sex, age: new Date().getFullYear() - num(birthYear), heightCm: num(height), weightKg: num(weight), activityFactor: num(activity) }
     : null;
+  const weightNum = num(weight) > 20 ? num(weight) : null;
+  // Without a full profile the mode keeps the calories and only sets the split, so it needs a base.
+  const baseKcal = kcalNum > 0 ? kcalNum : profile.kcalTarget;
+  const targetsFor = (m: Exclude<TargetMode, "custom">) => modeTargets(m, input, baseKcal, weightNum);
+  const preset = targetMode === "custom" ? null : targetsFor(targetMode);
+  const adjusted = preset !== null && !matchesMode(preset, kcalNum, grams);
+  const info = modeInfo(targetMode);
 
-  const matchesSuggestion =
-    suggestion !== null && kcalNum === suggestion.kcal && Math.abs(grams.protein - suggestion.protein) <= 1 && Math.abs(grams.fat - suggestion.fat) <= 1;
+  const pickMode = (m: TargetMode) => {
+    setTargetMode(m);
+    if (m !== "custom") applyTargets(targetsFor(m));
+  };
 
   const aboutSummary =
     [
@@ -126,7 +132,7 @@ export function ProfileForm({ name, profile, weightKg, open }: { name: string; p
       .filter(Boolean)
       .join(" · ") || "Noch nicht ausgefüllt";
   const goalsSummary = check.ok
-    ? `${fmt(kcalNum)} kcal · E ${fmt(check.grams.protein)} g · K ${fmt(check.grams.carbs)} g · F ${fmt(check.grams.fat)} g`
+    ? `${info.label}${adjusted ? " (angepasst)" : ""} · ${fmt(kcalNum)} kcal · E ${fmt(check.grams.protein)} g · K ${fmt(check.grams.carbs)} g · F ${fmt(check.grams.fat)} g`
     : "Bitte prüfen";
   const save = (
     <>
@@ -176,40 +182,73 @@ export function ProfileForm({ name, profile, weightKg, open }: { name: string; p
             ))}
           </select>
         </div>
-        <div>
-          <label className="label" htmlFor="goal">Ziel</label>
-          <select className="input" id="goal" name="goal" value={goal} onChange={(e) => setGoal(e.target.value as Goal)}>
-            {GOALS.map((g) => (
-              <option key={g.key} value={g.key}>
-                {g.label}
-              </option>
-            ))}
-          </select>
-        </div>
         {save}
       </ProfileSection>
 
       <ProfileSection id="goals" icon="target" title="Tagesziele" summary={goalsSummary} open={open}>
-        {suggestion ? (
-          <div className="space-y-1 rounded-button bg-primary-soft px-4 py-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-caption font-semibold text-primary">Vorschlag für dich</p>
-                <p className="text-h3 tabular-nums">{fmt(suggestion.kcal)} kcal</p>
-              </div>
-              <button type="button" className="btn-primary shrink-0 px-3.5" onClick={() => applySuggestion(suggestion)} disabled={matchesSuggestion}>
-                {matchesSuggestion ? "Übernommen" : "Übernehmen"}
-              </button>
-            </div>
-            <p className="text-caption tabular-nums muted">
-              E {suggestion.protein} g · K {suggestion.carbs} g · F {suggestion.fat} g · Gesamtumsatz ca. {fmt(suggestion.tdee)} kcal
-            </p>
+        <div className="space-y-3">
+          <p className="text-label font-semibold" id="target-mode-label">Zielmodus</p>
+          <input type="hidden" name="targetMode" value={targetMode} />
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-labelledby="target-mode-label">
+            {[...TARGET_MODES, CUSTOM_MODE].map((m) => {
+              const active = targetMode === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => pickMode(m.key)}
+                  className={`flex min-h-[4.25rem] items-start gap-2.5 rounded-button border px-3 py-2.5 text-left transition-colors duration-150 active:scale-[0.97] ${
+                    active ? "border-primary bg-primary-soft" : "border-border bg-surface-muted/60"
+                  }`}
+                >
+                  <span aria-hidden className="text-[20px] leading-6">
+                    {m.emoji}
+                  </span>
+                  <span className="min-w-0">
+                    <span className={`block text-label font-semibold ${active ? "text-primary" : ""}`}>{m.label}</span>
+                    <span className="block text-caption muted">{m.short}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
-        ) : (
-          <p className="rounded-button bg-surface-muted px-4 py-3 text-label muted">
-            Fülle unter „Über dich“ Geschlecht, Geburtsjahr, Größe und Gewicht aus, dann berechne ich dir einen Vorschlag.
-          </p>
-        )}
+
+          <div className="space-y-2 rounded-button bg-surface-muted px-4 py-3" aria-live="polite">
+            <p className="text-label">{info.description}</p>
+            {preset ? (
+              <>
+                {preset.tdee !== null ? (
+                  <p className="text-caption tabular-nums muted">
+                    Gesamtumsatz ca. {fmt(preset.tdee)} kcal
+                    {preset.delta !== 0 && ` ${preset.delta > 0 ? "+" : "−"} ${fmt(Math.abs(preset.delta))} kcal`} = {fmt(preset.kcal)} kcal · E {preset.protein} g · K{" "}
+                    {preset.carbs} g · F {preset.fat} g
+                  </p>
+                ) : (
+                  <p className="text-caption muted">
+                    Fülle unter „Über dich“ Geschlecht, Geburtsjahr, Größe und Gewicht aus, dann berechne ich auch die Kalorien. Bis dahin übernimmt der Modus nur die
+                    Makroverteilung.
+                  </p>
+                )}
+                {adjusted && (
+                  <div className="flex items-center justify-between gap-3 border-t border-border pt-2">
+                    <span className="text-caption">
+                      <span className="mr-1.5 rounded-full bg-surface px-2 py-0.5 font-semibold text-text-secondary">Angepasst</span>
+                      Deine Werte weichen vom Modus ab.
+                    </span>
+                    <button type="button" className="btn-secondary shrink-0 bg-surface px-3 py-1 text-xs" onClick={() => applyTargets(preset)}>
+                      Zurücksetzen
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              input && <p className="text-caption tabular-nums muted">Dein Gesamtumsatz liegt bei ca. {fmt(Math.round(tdee(input)))} kcal.</p>
+            )}
+            {preset && <p className="text-caption muted">Du kannst Kalorien und Makros unten jederzeit anpassen, der Modus bleibt dabei erhalten.</p>}
+          </div>
+        </div>
 
         <div className="space-y-2">
           <label className="text-label font-semibold" htmlFor="kcalTarget">

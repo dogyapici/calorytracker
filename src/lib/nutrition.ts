@@ -18,12 +18,6 @@ export const ACTIVITY_LEVELS = [
   { factor: 1.9, label: "Extrem aktiv (körperliche Arbeit und Sport)" },
 ] as const;
 
-export const GOALS: { key: Goal; label: string; kcalDelta: number }[] = [
-  { key: "lose", label: "Abnehmen (ca. 0,5 kg pro Woche)", kcalDelta: -500 },
-  { key: "maintain", label: "Gewicht halten", kcalDelta: 0 },
-  { key: "gain", label: "Zunehmen / Muskelaufbau", kcalDelta: 300 },
-];
-
 export type Nutrients = { kcal: number; protein: number; carbs: number; fat: number };
 
 /** Nutrients for `grams` of a food given its values per 100 g. */
@@ -60,23 +54,178 @@ export type TargetInput = {
   heightCm: number;
   age: number;
   activityFactor: number;
+};
+
+// ---------- Zielmodi ----------
+
+export type TargetMode = "cut" | "recomp" | "maintain" | "lean_bulk" | "endurance" | "low_carb" | "custom";
+export type PresetMode = Exclude<TargetMode, "custom">;
+
+export type ModePreset = {
+  key: PresetMode;
+  label: string;
+  emoji: string;
+  /** One line under the name on the picker card. */
+  short: string;
+  /** What the mode is for and how its numbers come about. */
+  description: string;
   goal: Goal;
+  /** Change of the total energy expenditure, as a share (−0.2 = 20 % less). */
+  kcalFactor: number;
+  /** Largest change in kcal, so big people do not get extreme deficits or surpluses. */
+  kcalCap: number;
+  /** Protein per kg body weight; used when the weight is known. */
+  proteinPerKg: number;
+  /** Protein share of the calories when the weight is unknown. */
+  proteinPct: number;
+  /** Fat share of the calories; carbs fill the rest. With `carbsPct` set, fat fills the rest instead. */
+  fatPct: number;
+  carbsPct?: number;
+};
+
+export const TARGET_MODES: ModePreset[] = [
+  {
+    key: "cut",
+    label: "Abnehmen",
+    emoji: "🔥",
+    short: "−20 % · viel Eiweiß",
+    description: "Deutliches Defizit für etwa 0,5–0,8 kg pro Woche. Viel Eiweiß schützt dabei die Muskeln.",
+    goal: "lose",
+    kcalFactor: -0.2,
+    kcalCap: 750,
+    proteinPerKg: 2.0,
+    proteinPct: 30,
+    fatPct: 25,
+  },
+  {
+    key: "recomp",
+    label: "Body Recomposition",
+    emoji: "🔄",
+    short: "−10 % · sehr viel Eiweiß",
+    description: "Leichtes Defizit mit sehr viel Eiweiß: Fett verlieren und gleichzeitig Muskeln aufbauen. Passt gut zu regelmäßigem Krafttraining.",
+    goal: "maintain",
+    kcalFactor: -0.1,
+    kcalCap: 400,
+    proteinPerKg: 2.2,
+    proteinPct: 35,
+    fatPct: 25,
+  },
+  {
+    key: "maintain",
+    label: "Halten",
+    emoji: "⚖️",
+    short: "±0 % · ausgewogen",
+    description: "Isst so viel, wie du verbrauchst. Ausgewogene Verteilung für ein stabiles Gewicht.",
+    goal: "maintain",
+    kcalFactor: 0,
+    kcalCap: 0,
+    proteinPerKg: 1.6,
+    proteinPct: 25,
+    fatPct: 30,
+  },
+  {
+    key: "lean_bulk",
+    label: "Muskelaufbau",
+    emoji: "💪",
+    short: "+10 % · mehr Kohlenhydrate",
+    description: "Kleiner Überschuss für Muskelaufbau mit möglichst wenig Fett, etwa 0,25 kg pro Woche.",
+    goal: "gain",
+    kcalFactor: 0.1,
+    kcalCap: 400,
+    proteinPerKg: 1.8,
+    proteinPct: 25,
+    fatPct: 25,
+  },
+  {
+    key: "endurance",
+    label: "Ausdauer",
+    emoji: "🏃",
+    short: "±0 % · viele Kohlenhydrate",
+    description: "Für Laufen, Radfahren oder Schwimmen: viele Kohlenhydrate als Treibstoff, moderat Eiweiß.",
+    goal: "maintain",
+    kcalFactor: 0,
+    kcalCap: 0,
+    proteinPerKg: 1.4,
+    proteinPct: 20,
+    fatPct: 25,
+  },
+  {
+    key: "low_carb",
+    label: "Low Carb",
+    emoji: "🥑",
+    short: "−10 % · wenig Kohlenhydrate",
+    description: "Leichtes Defizit mit nur etwa 20 % Kohlenhydraten. Fett und Eiweiß machen satt.",
+    goal: "lose",
+    kcalFactor: -0.1,
+    kcalCap: 400,
+    proteinPerKg: 1.8,
+    proteinPct: 30,
+    fatPct: 0,
+    carbsPct: 20,
+  },
+];
+
+export const CUSTOM_MODE = {
+  key: "custom" as const,
+  label: "Individuell",
+  emoji: "✏️",
+  short: "Eigene Werte",
+  description: "Du legst Kalorien und Makros selbst fest.",
+};
+
+export function modeInfo(mode: TargetMode) {
+  return TARGET_MODES.find((m) => m.key === mode) ?? CUSTOM_MODE;
+}
+
+/** Total energy expenditure: BMR times activity factor. */
+export function tdee(input: TargetInput) {
+  return bmr(input.sex, input.weightKg, input.heightCm, input.age) * input.activityFactor;
+}
+
+export type ModeTargets = Nutrients & {
+  /** Total energy expenditure the calories are based on; null when the profile is incomplete. */
+  tdee: number | null;
+  /** The calories changed by the mode relative to `tdee`, in kcal. */
+  delta: number;
 };
 
 /**
- * Suggested daily targets. Protein scales with body weight (higher when losing, to keep muscle),
- * fat is 30 % of energy, carbs fill the rest.
+ * Calories and macros for a preset mode. With a complete profile the calories are the total
+ * expenditure changed by the mode's share (capped), and protein scales with body weight.
+ * Without one the current calorie target stays and only the macro split comes from the mode.
+ * `weightKg` alone (without the rest of the profile) still sets protein per kg.
  */
-export function suggestTargets(input: TargetInput) {
-  const tdee = bmr(input.sex, input.weightKg, input.heightCm, input.age) * input.activityFactor;
-  const delta = GOALS.find((g) => g.key === input.goal)?.kcalDelta ?? 0;
-  const floor = input.sex === "male" ? 1500 : 1200;
-  const kcal = Math.max(floor, Math.round((tdee + delta) / 10) * 10);
-  const proteinPerKg = input.goal === "maintain" ? 1.6 : 2.0;
-  const protein = Math.round(input.weightKg * proteinPerKg);
-  const fat = Math.round((kcal * 0.3) / 9);
-  const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
-  return { tdee: Math.round(tdee), kcal, protein, carbs, fat };
+export function modeTargets(mode: PresetMode, input: TargetInput | null, fallbackKcal: number, weightKg: number | null = input?.weightKg ?? null): ModeTargets {
+  const preset = TARGET_MODES.find((m) => m.key === mode)!;
+  let kcal = fallbackKcal;
+  let base: number | null = null;
+  let delta = 0;
+  if (input) {
+    base = tdee(input);
+    const raw = base * preset.kcalFactor;
+    delta = Math.sign(raw) * Math.min(Math.abs(raw), preset.kcalCap);
+    const floor = input.sex === "male" ? 1500 : 1200;
+    kcal = Math.max(floor, Math.round((base + delta) / 10) * 10);
+    delta = kcal - base;
+  }
+  // Protein from body weight, but never more than 40 % of the calories.
+  const byWeight = weightKg && weightKg > 0 ? weightKg * preset.proteinPerKg : null;
+  const protein = Math.round(Math.min(byWeight ?? (kcal * preset.proteinPct) / 100 / 4, (kcal * 0.4) / 4));
+  let carbs: number;
+  let fat: number;
+  if (preset.carbsPct !== undefined) {
+    carbs = Math.round((kcal * preset.carbsPct) / 100 / 4);
+    fat = Math.max(0, Math.round((kcal - protein * 4 - carbs * 4) / 9));
+  } else {
+    fat = Math.round((kcal * preset.fatPct) / 100 / 9);
+    carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
+  }
+  return { kcal, protein, carbs, fat, tdee: base === null ? null : Math.round(base), delta: Math.round(delta) };
+}
+
+/** Whether saved targets still match what the mode would set (rounding to whole grams aside). */
+export function matchesMode(t: ModeTargets, kcal: number, grams: Macros) {
+  return kcal === t.kcal && (["protein", "carbs", "fat"] as const).every((k) => Math.abs(grams[k] - t[k]) <= 1);
 }
 
 export function round(n: number, digits = 0) {

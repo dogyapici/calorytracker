@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { balanceCarbs, bmr, checkMacros, setMacro, computeRecipe, kcalFromMacros, macroTolerance, scaleFood, scaleNutrients, suggestTargets, sumNutrients } from "../nutrition";
+import { balanceCarbs, bmr, checkMacros, setMacro, computeRecipe, kcalFromMacros, macroTolerance, scaleFood, scaleNutrients, matchesMode, modeTargets, sumNutrients, TARGET_MODES } from "../nutrition";
 import { addDays, isIsoDay, today } from "../dates";
 import { hashPassword, verifyPassword } from "../password";
 
@@ -9,17 +9,47 @@ describe("nutrition", () => {
     expect(bmr("female", 60, 165, 30)).toBeCloseTo(1320.25);
   });
 
-  it("suggests targets whose macros add up to the calorie goal", () => {
-    const t = suggestTargets({ sex: "male", weightKg: 80, heightCm: 180, age: 30, activityFactor: 1.55, goal: "lose" });
+  const person = { sex: "male" as const, weightKg: 80, heightCm: 180, age: 30, activityFactor: 1.55 };
+
+  it("derives mode targets from the total expenditure", () => {
+    const t = modeTargets("cut", person, 2000);
     expect(t.tdee).toBe(2759);
-    expect(t.kcal).toBe(2260);
+    expect(t.kcal).toBe(2210);
+    expect(t.delta).toBe(-549);
     expect(t.protein).toBe(160);
-    const macroKcal = t.protein * 4 + t.carbs * 4 + t.fat * 9;
-    expect(Math.abs(macroKcal - t.kcal)).toBeLessThan(10);
+    expect(modeTargets("maintain", person, 2000).kcal).toBe(2760);
+    expect(modeTargets("recomp", person, 2000).protein).toBe(176);
+  });
+
+  it("gives every mode macros that add up to its calories", () => {
+    for (const m of TARGET_MODES) {
+      for (const input of [person, null]) {
+        const t = modeTargets(m.key, input, 2000);
+        const macroKcal = t.protein * 4 + t.carbs * 4 + t.fat * 9;
+        expect(Math.abs(macroKcal - t.kcal), m.key).toBeLessThan(15);
+        expect(Math.min(t.protein, t.carbs, t.fat), m.key).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it("caps big deficits and keeps low carb low", () => {
+    const big = modeTargets("cut", { ...person, weightKg: 130, activityFactor: 1.9 }, 2000);
+    expect(big.delta).toBeGreaterThanOrEqual(-755);
+    const lc = modeTargets("low_carb", person, 2000);
+    expect((lc.carbs * 4) / lc.kcal).toBeCloseTo(0.2, 1);
+  });
+
+  it("keeps the calories without a full profile", () => {
+    const t = modeTargets("recomp", null, 1800);
+    expect(t.kcal).toBe(1800);
+    expect(t.tdee).toBeNull();
+    expect(t.protein).toBe(Math.round((1800 * 0.35) / 4));
+    expect(matchesMode(t, 1800, { protein: t.protein, carbs: t.carbs + 1, fat: t.fat })).toBe(true);
+    expect(matchesMode(t, 1850, t)).toBe(false);
   });
 
   it("never suggests below a safe minimum", () => {
-    const t = suggestTargets({ sex: "female", weightKg: 45, heightCm: 150, age: 70, activityFactor: 1.2, goal: "lose" });
+    const t = modeTargets("cut", { sex: "female", weightKg: 45, heightCm: 150, age: 70, activityFactor: 1.2 }, 2000);
     expect(t.kcal).toBe(1200);
   });
 
@@ -135,8 +165,10 @@ describe("macro targets", () => {
   });
 
   it("keeps suggested targets valid", () => {
-    const t = suggestTargets({ sex: "female", weightKg: 62, heightCm: 168, age: 28, activityFactor: 1.375, goal: "maintain" });
-    expect(checkMacros(t.kcal, "grams", t).ok).toBe(true);
+    for (const m of TARGET_MODES) {
+      const t = modeTargets(m.key, { sex: "female", weightKg: 62, heightCm: 168, age: 28, activityFactor: 1.375 }, 2000);
+      expect(checkMacros(t.kcal, "grams", t).ok, m.key).toBe(true);
+    }
   });
 });
 
