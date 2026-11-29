@@ -52,11 +52,14 @@ export async function searchLocalFoods(userId: number, query: string, limit = 15
     .limit(limit);
 }
 
-export async function getRecentFoods(userId: number, limit = 15) {
+type MealKey = (typeof entries.meal.enumValues)[number];
+
+/** Foods the user logged last, newest first; with `meal` only those eaten at that meal. */
+export async function getRecentFoods(userId: number, limit = 15, meal?: MealKey) {
   const recent = db
     .select({ foodId: entries.foodId, lastUsed: max(entries.createdAt).as("last_used") })
     .from(entries)
-    .where(eq(entries.userId, userId))
+    .where(and(eq(entries.userId, userId), meal ? eq(entries.meal, meal) : undefined))
     .groupBy(entries.foodId)
     .as("recent");
   return db
@@ -68,20 +71,42 @@ export async function getRecentFoods(userId: number, limit = 15) {
     .then((rows) => rows.map((r) => r.food));
 }
 
-/** Foods the user logged most often, with how many times; ties go to the one eaten last. */
-export async function getFrequentFoods(userId: number, limit = 15) {
+/**
+ * Foods the user logged most often, with how many times and the amount used last time;
+ * ties go to the one eaten last. With `meal` only entries of that meal count.
+ */
+export async function getFrequentFoods(userId: number, limit = 15, meal?: MealKey) {
   const frequent = db
-    .select({ foodId: entries.foodId, uses: sql<number>`count(*)::int`.as("uses"), lastUsed: max(entries.createdAt).as("last_used") })
+    .select({
+      foodId: entries.foodId,
+      uses: sql<number>`count(*)::int`.as("uses"),
+      lastUsed: max(entries.createdAt).as("last_used"),
+      lastGrams: sql<number>`(array_agg(${entries.grams} order by ${entries.createdAt} desc))[1]`.as("last_grams"),
+    })
     .from(entries)
-    .where(eq(entries.userId, userId))
+    .where(and(eq(entries.userId, userId), meal ? eq(entries.meal, meal) : undefined))
     .groupBy(entries.foodId)
     .as("frequent");
   return db
-    .select({ food: foods, uses: frequent.uses })
+    .select({ food: foods, uses: frequent.uses, lastGrams: frequent.lastGrams })
     .from(frequent)
     .innerJoin(foods, eq(foods.id, frequent.foodId))
     .orderBy(desc(frequent.uses), desc(frequent.lastUsed))
-    .limit(limit);
+    .limit(limit)
+    .then((rows) => rows.map((r) => ({ ...r, lastGrams: Number(r.lastGrams) })));
+}
+
+/**
+ * Quick picks for one meal: the foods eaten most often at that meal, topped up with the
+ * overall favourites when the meal has few entries yet.
+ */
+export async function getQuickPicks(userId: number, meal: MealKey, limit = 8) {
+  const [forMeal, overall] = await Promise.all([
+    getFrequentFoods(userId, limit, meal),
+    getFrequentFoods(userId, limit),
+  ]);
+  const seen = new Set(forMeal.map((r) => r.food.id));
+  return [...forMeal, ...overall.filter((r) => !seen.has(r.food.id))].slice(0, limit);
 }
 
 export async function getFavoriteFoods(userId: number) {

@@ -8,13 +8,14 @@ import { requireUser } from "@/lib/auth";
 import { dayOrToday } from "@/lib/dates";
 import { searchProducts, type OffFood } from "@/lib/off";
 import { MEALS } from "@/lib/nutrition";
-import { getFavoriteFoods, getFrequentFoods, getRecentFoods, searchLocalFoods } from "@/lib/queries";
+import { getFavoriteFoods, getFrequentFoods, getQuickPicks, getRecentFoods, searchLocalFoods } from "@/lib/queries";
 import { Icon } from "@/components/icons";
 import { PageHeader } from "@/components/page-header";
 
 import { PendingButton } from "@/components/form-bits";
 import { ListFilter } from "./list-filter";
-import { LISTS, type ListKey } from "./lists";
+import { LISTS, RECENT_FOR_MEAL, type ListKey } from "./lists";
+import { QuickPicks, type QuickPick } from "./quick-picks";
 
 export const metadata = { title: "Hinzufügen" };
 
@@ -73,11 +74,29 @@ export default async function AddPage({ searchParams }: PageProps<"/add">) {
       }));
 
   const list: ListKey = LISTS.find((l) => l.key === sp.list)?.key ?? "recent";
-  const listItems: FoodListItem[] = q
-    ? []
-    : list === "frequent"
-      ? (await getFrequentFoods(user.id)).map(({ food, uses }) => ({ ...localItem(food), badge: `${uses}× gegessen` }))
-      : (await (list === "favorites" ? getFavoriteFoods(user.id) : getRecentFoods(user.id))).map(localItem);
+  // „Zuletzt“ shows what was eaten at this meal; until there is something, all recent foods.
+  const loadList = async (): Promise<{ items: FoodListItem[]; fallback?: boolean }> => {
+    if (q) return { items: [] };
+    if (list === "frequent") {
+      const rows = await getFrequentFoods(user.id);
+      return { items: rows.map(({ food, uses }) => ({ ...localItem(food), badge: `${uses}× gegessen` })) };
+    }
+    if (list === "favorites") return { items: (await getFavoriteFoods(user.id)).map(localItem) };
+    const forMeal = await getRecentFoods(user.id, 15, meal.key);
+    if (forMeal.length) return { items: forMeal.map(localItem) };
+    const all = await getRecentFoods(user.id);
+    return { items: all.map(localItem), fallback: all.length > 0 };
+  };
+  const [{ items: listItems, fallback: recentFallback }, picks] = await Promise.all([
+    loadList(),
+    q ? [] : getQuickPicks(user.id, meal.key),
+  ]);
+  const quickPicks: QuickPick[] = picks.map(({ food, lastGrams }) => ({
+    foodId: food.id,
+    name: food.name,
+    grams: lastGrams,
+    kcal: (food.kcal * lastGrams) / 100,
+  }));
 
   return (
     <div className="space-y-4">
@@ -111,6 +130,8 @@ export default async function AddPage({ searchParams }: PageProps<"/add">) {
         <PendingButton className="btn-primary h-button rounded-full px-5">Suchen</PendingButton>
       </Form>
 
+      {quickPicks.length > 0 && <QuickPicks picks={quickPicks} day={day} meal={meal.key} mealLabel={meal.label} />}
+
       <div className="grid grid-cols-2 gap-3">
         <BarcodeScanner targetBase={ctx} variant="tile" autoOpen={sp.scan === "1"} />
         <Link href={`/add/photo${ctx}`} className="card flex flex-col items-start gap-3 p-4 transition-transform active:scale-[0.97]">
@@ -143,7 +164,10 @@ export default async function AddPage({ searchParams }: PageProps<"/add">) {
         </>
       ) : (
         <section className="space-y-3">
-          <ListFilter value={list} />
+          <ListFilter value={list} labels={{ recent: RECENT_FOR_MEAL[meal.key] }} />
+          {recentFallback && (
+            <p className="text-caption muted">Für {meal.label} ist noch nichts erfasst. Hier ist alles, was du zuletzt gegessen hast.</p>
+          )}
           {listItems.length ? (
             <FoodList items={listItems} />
           ) : (
